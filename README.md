@@ -1,18 +1,18 @@
-# How to trap a microwave on a metal ridge
+# The Wave Fence
 
-An interactive, scrollable explainer of a PhD thesis on ridge gap waveguides, written for people
-with no electrical engineering background.
+**How a bed of metal pins keeps a microwave on track.** A beginner-friendly, interactive chapter
+on ridge gap waveguides and on one PhD thesis that set out to make them practical.
 
 **Live page: https://ved-cmpt.github.io/rgw-explainer/**
 
-[![The top of the page: the title and an animated top-down view of a wave travelling along a metal ridge between rows of pins](docs/screenshot.png)](https://ved-cmpt.github.io/rgw-explainer/)
+[![The top of the page: the title “The Wave Fence”, its tagline, and the interactive view of a wave travelling along a metal ridge between rows of pins, with its controls beside it](docs/screenshot.png)](https://ved-cmpt.github.io/rgw-explainer/)
 
 ## What this is
 
-Phones, radar and satellites all use microwaves, and inside the equipment those waves have to be
-carried from one part to another without leaking away. A **ridge gap waveguide** does this in an
-unusual way: the wave rides in a thin slice of air above a metal ridge, and rows of metal pins on
-both sides (a "bed of nails") stop it from spreading sideways. The lid never has to touch the
+Radar, satellites and phone networks all move microwave signals around inside their hardware,
+and those signals must not leak away on the way. A **ridge gap waveguide** does this in an
+unusual way: the wave rides in a thin slice of air above a metal ridge, and rows of metal pins
+on both sides (a "bed of nails") act as a fence it cannot cross. The lid never has to touch the
 rest, which makes the structure easier to build than a classic metal waveguide.
 
 This page explains one PhD thesis on that technology:
@@ -20,68 +20,76 @@ This page explains one PhD thesis on that technology:
 > Shokry I. Shamseldin, *Analysis and Design of Microwave Devices Based on Ridge Gap Waveguide
 > Technology*, PhD thesis, Concordia University, Montréal, 2016. Supervisor: Dr. Ahmed A. Kishk.
 
-It is aimed at students and curious readers who have never studied electrical engineering, while
-staying accurate enough for a specialist. Each section starts with an everyday picture, then
-introduces the real term, then gives the thesis result. Optional "Go deeper" boxes hold the
-equations and decibel levels, so beginners are not overwhelmed and experts still get substance.
+It reads like one continuous textbook chapter for someone with no electrical engineering
+background, while staying accurate enough for a specialist. It starts from an everyday problem,
+asks the "what if…?" questions a curious reader would ask, shows why the obvious fixes fail,
+builds up the pin-fence idea, and then follows the thesis chapter by chapter. Each chapter tells
+the same five-part story: the problem, what people had tried, what the thesis did, what it
+achieved (with numbers), and what is still open. Optional "Go deeper" boxes hold the equations
+and decibel levels.
 
 ## What you can explore
+
+Most diagrams open with a **Predict, then play** question: make a guess, try the diagram, and a
+one-line answer appears.
 
 - **Trapped or leaking wave.** Slide the frequency and the air gap and watch the wave stay on the
   ridge or spread out through the pins.
 - **Wavelength ruler.** See how the length of one wave shrinks as frequency rises.
-- **Three ways to carry a microwave.** Flip a switch to open a hairline crack in a hollow metal
-  waveguide and see why the ridge gap design does not care.
+- **Three ways to carry a microwave.** Open a hairline crack in a hollow metal waveguide and see
+  why the ridge gap design does not care.
 - **Pin-fence calculator.** Set the pin height and gap, get the rule-of-thumb stop band, and
-  compare it with what the thesis's full simulations found for its own pins.
-- **Connector bandwidth chart.** How much of the available band old and new connectors use.
+  compare it with what the thesis's simulations found for its own pins.
+- **Connector chart.** How much of the available band old and new connectors use.
 - **Counting ripples.** Sweep a test frequency and build a dispersion curve one dot per peak,
   the idea behind the thesis's band-gap measurement.
-- **Band-gap schematic.** Toggle the ridge on and watch the usable band shrink.
+- **Band-gap schematic.** Add the ridge and watch the usable band shrink.
 - **Pin shapes.** Five shapes compared, alone and with the ridge.
 - **Circulator roundabout.** Send a signal into any port, flip the magnet, remove it.
 - **Fabric measurement.** Pick a sample and see how its permittivity falls out of two lines.
-- **Beam-steering antenna.** Change the frequency and the beam leans over.
-- **Results chart.** Every working frequency range on one chart, marked measured or simulated,
-  with a table view and page references.
-- **Glossary.** 36 plain-language entries. Dotted-underlined words show their definition on
-  hover, tap or keyboard focus.
-- **Quiz.** Seven questions with instant feedback and explanations.
+- **Beam-steering antenna.** Lower the frequency and the beam leans over.
+- **Results chart.** Every working frequency range on one chart, measured or simulated, with
+  a table view and page references.
+- **Glossary and quiz.** Dotted-underlined words show a short definition on hover, tap or
+  keyboard focus; seven questions at the end check your understanding.
 
 ## Page structure
 
 | # | Section | What it covers |
 |---|---------|----------------|
-| 1 | Hero | The title, credits and the animated wave on the ridge |
-| 2 | Start here | What a microwave signal is and why it needs a guide |
-| 3 | The problem it solves | Microstrip, hollow waveguide and ridge gap waveguide side by side |
-| 4 | The wave fence | How a row of pins can stop a wave, and the band-gap calculator |
-| 5 | Thesis tour | A map of the chapters as stops on a signal's journey |
-| 6 | Chapter 2 · Getting in and out | Connectors that use the whole band |
-| 7 | Chapter 3 · Knowing the fence | Measuring the band gap, the effect of the ridge, pin shapes |
-| 8 | Chapter 4 · Splitting and sharing | A power divider and a 3-dB hybrid coupler |
-| 9 | Chapter 5 · One-way traffic | The circulator |
-| 10 | Chapter 6 · Putting it to work | Measuring fabric and steering an antenna beam |
-| 11 | All results at a glance | One chart of every frequency band, measured or simulated |
-| 12 | Critical take | Strengths, limitations, future work and discussion questions |
-| 13 | Glossary | Every technical term in plain words |
-| 14 | Self-check | The seven-question quiz |
-| 15 | Footer | Full citation, link to the thesis and the not-affiliated note |
+| – | The Wave Fence | Title, tagline and the animated wave on the ridge |
+| 1 | The everyday problem | What a microwave signal is and why it needs a guide |
+| 2 | Today's options | Microstrip and hollow waveguides, and the weak spot of each |
+| 3 | Wondering | The "what if…?" questions, and two fixes that don't work |
+| 4 | The idea | How a fence of pins can stop a wave; the band-gap calculator |
+| 5 | The thesis | What was still missing, and a map of the chapters |
+| | Chapter 2 | Getting signals in and out: connectors that use the whole band |
+| | Chapter 3 | Knowing where the band really is: measuring it, the ridge, pin shapes |
+| | Chapter 4 | Splitting and sharing: a power divider and a 3-dB hybrid coupler |
+| | Chapter 5 | Making traffic one-way: the circulator |
+| | Chapter 6 | Putting it to work: testing fabric and steering a beam |
+| 6 | What it all adds up to | One chart of every working band, measured or simulated |
+| 7 | A critical look | Strengths, limitations, next steps and discussion questions |
+| | Glossary and quiz | Every technical term in plain words; seven questions |
+
+Each section ends with a short **Sources in the thesis** list. Small raised numbers in the text
+link to it.
 
 ## How it's built
 
 - **Plain HTML, CSS and vanilla JavaScript.** No framework, no build step, no dependencies.
-- **Three files:** `index.html` (content), `styles.css` (layout and themes), `script.js`
+- **Three files:** `index.html` (content), `styles.css` (layout and look), `script.js`
   (every interactive diagram).
 - **No external images.** Every diagram is drawn in code with SVG or canvas.
-- **Responsive** from a 360 px phone to a large desktop screen. The bigger diagrams switch to a
-  dedicated phone layout instead of just shrinking.
-- **Light and dark themes** that follow the system setting, plus a manual toggle.
+- **One typeface,** Source Sans 3 from Google Fonts, with system fallbacks so it still works
+  offline. Light theme only: ink on warm paper, one accent colour for the signal.
+- **Interactives fit the screen.** From 900 px wide, each diagram has its controls in a panel to
+  its right, and the whole thing fits within about 85% of the window height. On narrower
+  screens the diagram is smaller and the controls sit directly underneath, still on one screen.
+  Checked at 1920×1080, 1366×768, 1280×720, 1024×768, 900×800, 768×1024, 390×844 and 360×740.
 - **Reduced motion** is respected: animations stop and diagrams show their end state.
 - **Keyboard accessible:** real labels on every control, visible focus, sliders and buttons
-  usable without a mouse, tooltips that close with Escape.
-- **Works offline.** Fonts come from Google Fonts when online and fall back to system fonts
-  otherwise.
+  usable without a mouse, definitions that open on focus and close with Escape.
 - Hosted on GitHub Pages straight from the `main` branch.
 
 ## Run locally
@@ -100,10 +108,11 @@ python -m http.server 8000
 
 ## Accuracy
 
-- Every number on the page was checked against the thesis, and most carry a chapter or page
-  reference next to them.
-- Results are marked **Measured** (tested on real hardware) or **Simulated** (computer
-  simulation only), on the chart and beside individual claims.
+- Every number on the page was checked against the thesis, and the page lists the thesis pages
+  each section draws on.
+- Results carry a small **measured** (tested on real hardware) or **simulated** (computer
+  simulation only) marker, and the results chart uses solid bars for measured and pale bars for
+  simulated.
 - Visuals that use toy physics to build intuition are labelled "Simplified illustration",
   "Schematic" or "Illustrative angle". They are not simulations.
 - Where the thesis leaves something unstated, the page says so instead of guessing. For example,
