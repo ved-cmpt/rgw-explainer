@@ -1,4 +1,4 @@
-/* Ridge gap waveguides, explained.
+/* The Wave Fence: ridge gap waveguides from scratch.
    Plain JavaScript, no dependencies. Every diagram is drawn here with SVG or canvas.
    Numbers quoted from the thesis are kept in the data tables below so they are easy to audit. */
 (function () {
@@ -10,10 +10,7 @@
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function fmt(v, d) {
-    var s = Number(v).toFixed(d === undefined ? 1 : d);
-    return s.replace("-", MINUS);
-  }
+  function fmt(v, d) { return Number(v).toFixed(d === undefined ? 1 : d).replace("-", MINUS); }
   function trim(v, d) { return String(parseFloat(Number(v).toFixed(d === undefined ? 2 : d))).replace("-", MINUS); }
   function svg(tag, attrs, parent) {
     var el = document.createElementNS(SVGNS, tag);
@@ -33,6 +30,7 @@
     (kids || []).forEach(function (c) { if (c) el.appendChild(c); });
     return el;
   }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
   function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
   function hexToRgb(hex) {
     var m = /^#?([0-9a-f]{6})/i.exec(hex || "");
@@ -40,49 +38,120 @@
     var n = parseInt(m[1], 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
-  var motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+  function mq(q) { return window.matchMedia ? window.matchMedia(q) : { matches: false }; }
+  var motionQuery = mq("(prefers-reduced-motion: reduce)");
   function reducedMotion() { return !!motionQuery.matches; }
-  var narrowQuery = window.matchMedia ? window.matchMedia("(max-width: 640px)") : { matches: false };
-  function onNarrow(build) {       // (re)build a figure with a layout that suits the screen width
-    build(!!narrowQuery.matches);
-    var fn = function () { safe("rebuild", function () { build(!!narrowQuery.matches); }); };
-    if (narrowQuery.addEventListener) narrowQuery.addEventListener("change", fn);
-    else if (narrowQuery.addListener) narrowQuery.addListener(fn);
-  }
-  var themeListeners = [];
-  function onTheme(fn) { themeListeners.push(fn); }
+  var wideQuery = mq("(min-width: 900px)");
   function safe(name, fn) {
     try { fn(); } catch (err) { if (window.console) console.error("[" + name + "]", err); }
   }
 
-  /* ------------------------------------------------------------------ theme toggle */
-  function initTheme() {
-    var btn = $("#theme-btn");
-    var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-    function current() {
-      var t = document.documentElement.getAttribute("data-theme");
-      if (t === "light" || t === "dark") return t;
-      return mq && mq.matches ? "dark" : "light";
+  // (Re)build a figure in a compact layout when its own drawing area is narrow, not just the screen.
+  function onNarrow(build, el, limit) {
+    var stage = el.closest(".ix-stage") || el.parentElement, state = null;
+    limit = limit || 600;
+    function check() {
+      var w = stage.clientWidth || window.innerWidth;
+      var narrow = w < limit;
+      if (narrow !== state) { state = narrow; safe("rebuild", function () { build(narrow); }); fitSoon(); }
     }
-    function announce() {
-      var t = current();
-      btn.setAttribute("aria-label", "Switch to " + (t === "dark" ? "light" : "dark") + " mode");
-      themeListeners.forEach(function (fn) { safe("theme", fn); });
-    }
-    btn.addEventListener("click", function () {
-      var next = current() === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
-      try { localStorage.setItem("rgw-theme", next); } catch (e) {}
-      announce();
-    });
-    if (mq) {
-      var handler = function () { announce(); };
-      if (mq.addEventListener) mq.addEventListener("change", handler); else if (mq.addListener) mq.addListener(handler);
-    }
-    announce();
+    check();
+    window.addEventListener("resize", check);
   }
 
-  /* ------------------------------------------------------------------ tooltip (glossary terms and chart bars) */
+  /* ------------------------------------------------------------------ fit each interactive to the screen */
+  // Wide screens: diagram, controls and readout fit within about 85% of the viewport height.
+  // Narrow screens: the diagram is capped at 55% of the viewport, controls sit directly underneath,
+  // and the whole card still fits on screen below the top bar.
+  var fitTimer = 0;
+  function fitSoon() { clearTimeout(fitTimer); fitTimer = setTimeout(fitAll, 30); }
+  function fitIx(ix) {
+    var g = $(".ix-graphic", ix);
+    if (!g) return;
+    var stage = g.closest(".ix-stage"), panel = $(".ix-panel", ix), predict = $(".predict", ix);
+    var vh = window.innerHeight, wide = !!wideQuery.matches;
+    var top = ($("#topbar") || { offsetHeight: 52 }).offsetHeight;
+    var avail = wide ? Math.min(vh * 0.85, vh - top - 16) : vh - top - 14;
+    if (!wide && panel) {
+      // keep the panel from changing height as readout text changes while you drag
+      var w = window.innerWidth;
+      if (panel._w !== w) { panel._w = w; panel._max = 0; panel.style.minHeight = ""; }
+      panel._max = Math.max(panel._max || 0, panel.offsetHeight);
+      panel.style.minHeight = panel._max + "px";
+    } else if (panel) { panel.style.minHeight = ""; panel._max = 0; }
+    for (var pass = 0; pass < 2; pass++) {
+      var gh = g.getBoundingClientRect().height;
+      var ph = predict && predict.offsetParent ? predict.offsetHeight : 0;
+      var other = stage.offsetHeight - gh;
+      var max = avail - ph - other - 2 - (wide ? 0 : (panel ? panel.offsetHeight : 0));
+      if (!wide) max = Math.min(max, vh * 0.55);
+      max = Math.floor(Math.max(max, 140));
+      if (String(max) === ix.getAttribute("data-stage-h")) break;
+      ix.style.setProperty("--stage-h", max + "px");
+      ix.setAttribute("data-stage-h", max);
+      ix.dispatchEvent(new CustomEvent("ixfit"));
+    }
+  }
+  function fitAll() { $$(".ix").forEach(function (ix) { safe("fit", function () { fitIx(ix); }); }); }
+  function initFit() {
+    window.addEventListener("resize", fitSoon);
+    if (wideQuery.addEventListener) wideQuery.addEventListener("change", fitSoon);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitAll);
+    window.addEventListener("load", fitAll);
+    fitAll();
+  }
+
+  /* ------------------------------------------------------------------ predict, then play */
+  // Each prompt: the index of the right guess and a one-line explanation shown after the reader tries the figure.
+  var PREDICT = {
+    hero:    { answer: 1, text: "At 5 GHz one wave is 60 mm long, far too long for these short pins to fence in, so it leaks sideways." },
+    ruler:   { answer: 1, text: "Divide the speed of light, 300,000 km per second, by 30 billion wiggles per second, and you get 1 cm." },
+    problem: { answer: 0, text: "The microstrip has no seam, and the third design's lid was never meant to touch anything." },
+    fence:   { answer: 0, text: "A taller pin is a quarter of a longer wave, and a longer wave means a lower frequency." },
+    ch2:     { answer: 2, text: "Two new connectors back to back reflected less than −18 dB across the band. The pins, not the connector, became the limit." },
+    ripple:  { answer: 1, text: "Inside the band gap no wave can travel among the pins, so almost nothing reaches the far end." },
+    disp:    { answer: 1, text: "Unwanted waves creep in at both edges. For Chapter 3's square pin the ratio drops from 2.39 to 1.82." },
+    shapes:  { answer: 1, text: "It keeps 97.5% of its band, but it is almost impossible to make. The printed cones come next, and they are cheap." },
+    circ:    { answer: 1, text: "With the magnet on, every signal leaves by the next port round: 1 to 2, 2 to 3, 3 to 1." },
+    fabric:  { answer: 0, text: "Pure cotton measured 1.53, against 1.38 for the blend. A higher value means a slower wave." },
+    ant:     { answer: 0, text: "A lower frequency changes the timing between slots, so the beam tips away from straight up. No moving parts." }
+  };
+  var predictState = {};
+  function initPredict() {
+    $$(".predict").forEach(function (box) {
+      var id = box.getAttribute("data-predict"), cfg = PREDICT[id];
+      if (!cfg) return;
+      var st = predictState[id] = { box: box, guess: null, done: false, cfg: cfg };
+      var buttons = $$("[data-guess]", box);
+      var label = $(".predict-label", box);
+      buttons.forEach(function (b) {
+        b.setAttribute("aria-pressed", "false");
+        b.addEventListener("click", function () {
+          if (st.done) return;
+          st.guess = parseInt(b.getAttribute("data-guess"), 10);
+          buttons.forEach(function (o) { o.setAttribute("aria-pressed", o === b ? "true" : "false"); });
+          label.textContent = "Now try it"; fitSoon();
+        });
+      });
+      st.labels = buttons.map(function (b) { return b.textContent; });
+    });
+  }
+  // Called by each figure when the reader interacts with it. `ok` says whether the interaction shows the answer.
+  function tried(id, ok) {
+    var st = predictState[id];
+    if (!st || st.done || st.guess === null || ok === false) return;
+    st.done = true;
+    var right = st.guess === st.cfg.answer;
+    var p = $(".predict-reveal", st.box);
+    p.innerHTML = (right ? "<strong>Right.</strong> " : "<strong>Not quite: it’s “" + esc(st.labels[st.cfg.answer]) + "”.</strong> ") + esc(st.cfg.text);
+    p.classList.toggle("is-off", !right);
+    p.hidden = false;
+    $(".predict-label", st.box).textContent = "Predict, then play";
+    st.box.classList.add("is-revealed");
+    fitSoon();
+  }
+
+  /* ------------------------------------------------------------------ glossary tooltips */
   var tip = { el: null, owner: null, timer: 0 };
   function showTip(owner, html) {
     var el = tip.el;
@@ -96,10 +165,10 @@
     var tw = el.offsetWidth, th = el.offsetHeight;
     var vw = document.documentElement.clientWidth;
     var left = clamp(r.left + r.width / 2 - tw / 2, 10, vw - tw - 10);
-    var top = r.bottom + 8;
-    if (top + th > window.innerHeight - 8 && r.top - th - 8 > 0) top = r.top - th - 8;
+    var topY = r.bottom + 8;
+    if (topY + th > window.innerHeight - 8 && r.top - th - 8 > 0) topY = r.top - th - 8;
     el.style.left = (left + window.scrollX) + "px";
-    el.style.top = (top + window.scrollY) + "px";
+    el.style.top = (topY + window.scrollY) + "px";
   }
   function hideTip(delay) {
     clearTimeout(tip.timer);
@@ -113,27 +182,28 @@
   function initTips() {
     tip.el = $("#tip");
     tip.el.addEventListener("mouseenter", function () { clearTimeout(tip.timer); });
-    tip.el.addEventListener("mouseleave", function () { hideTip(120); });
+    tip.el.addEventListener("mouseleave", function () { hideTip(150); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideTip(); });
     document.addEventListener("click", function (e) {
       if (tip.owner && !tip.el.contains(e.target) && !tip.owner.contains(e.target)) hideTip();
     });
     window.addEventListener("resize", function () { hideTip(); });
+    window.addEventListener("scroll", function () { if (tip.owner && !tip.owner.matches(":focus")) hideTip(250); }, { passive: true });
 
     $$(".term").forEach(function (a) {
       var id = (a.getAttribute("href") || "").slice(1);
       var entry = document.getElementById(id);
       if (!entry) return;
       var title = $("dt", entry).textContent;
-      var body = $("dd", entry).innerHTML;
-      var html = "<strong>" + title + "</strong>" + body +
-        '<br><a href="#' + id + '">Open the glossary</a>';
+      var short = entry.getAttribute("data-short") || $("dd", entry).textContent;
+      var html = "<strong>" + esc(title) + "</strong><p>" + esc(short) + "</p>" +
+        '<a href="#' + id + '">More in the glossary</a>';
       a.addEventListener("mouseenter", function () { showTip(a, html); });
-      a.addEventListener("mouseleave", function () { hideTip(180); });
+      a.addEventListener("mouseleave", function () { hideTip(200); });
       a.addEventListener("focus", function () { showTip(a, html); });
-      a.addEventListener("blur", function () { hideTip(180); });
+      a.addEventListener("blur", function () { hideTip(200); });
       a.addEventListener("click", function (e) {
-        // First tap/click shows the definition; the link inside the tooltip goes to the glossary.
+        // A tap or Enter shows the definition; the link inside it goes to the glossary.
         e.preventDefault();
         if (tip.owner === a && !tip.el.hidden && e.detail === 0) { hideTip(); return; }
         showTip(a, html);
@@ -141,13 +211,31 @@
     });
   }
 
+  /* ------------------------------------------------------------------ footnotes into closed "Go deeper" boxes */
+  function initNotes() {
+    function reveal(hash) {
+      if (!hash || hash.length < 2) return;
+      var el = document.getElementById(decodeURIComponent(hash.slice(1)));
+      if (!el) return;
+      var d = el.closest("details");
+      while (d) { d.open = true; d = d.parentElement && d.parentElement.closest("details"); }
+    }
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest('a[href^="#"]');
+      if (a) reveal(a.getAttribute("href"));
+    }, true);
+    window.addEventListener("hashchange", function () { reveal(location.hash); });
+    reveal(location.hash);
+  }
+
   /* ------------------------------------------------------------------ progress bar and current section */
   function initScroll() {
     var bar = $("#progress-bar");
     var navLinks = $$(".topnav a");
     var stations = $$(".journey a");
-    var ids = ["start", "problem", "fence", "journey", "ch2", "ch3", "ch4", "ch5", "ch6", "results", "critique", "glossary", "quiz"];
-    var sections = ids.map(function (id) { return document.getElementById(id); }).filter(Boolean);
+    var NAV = { start: "start", problem: "start", whatif: "start", idea: "idea", thesis: "thesis", ch2: "thesis", ch3: "thesis",
+      ch4: "thesis", ch5: "thesis", ch6: "thesis", results: "results", critique: "results", glossary: "glossary", quiz: "quiz" };
+    var sections = Object.keys(NAV).map(function (id) { return document.getElementById(id); }).filter(Boolean);
     var ticking = false;
     function update() {
       ticking = false;
@@ -156,7 +244,7 @@
       bar.style.width = (max > 0 ? clamp(window.scrollY / max, 0, 1) * 100 : 0) + "%";
       var cur = "";
       sections.forEach(function (s) { if (s.getBoundingClientRect().top <= 140) cur = s.id; });
-      var navId = /^ch\d$/.test(cur) ? "journey" : cur;
+      var navId = NAV[cur] || "";
       navLinks.forEach(function (a) {
         var on = a.getAttribute("href") === "#" + navId;
         if (on !== a.classList.contains("is-current")) {
@@ -174,6 +262,7 @@
   /* ------------------------------------------------------------------ HERO: wave on the ridge (toy physics) */
   function initHero() {
     var canvas = $("#hero-canvas");
+    var ix = $("#hero-fig");
     var ctx = canvas.getContext("2d");
     var fIn = $("#hero-freq"), gIn = $("#hero-gap");
     var playBtn = $("#hero-play");
@@ -207,12 +296,14 @@
     function readColors() {
       col.floor = cssVar("--cv-floor"); col.pin = cssVar("--cv-pin"); col.pinTop = cssVar("--cv-pin-top");
       col.ridge = cssVar("--cv-ridge"); col.ridgeTop = cssVar("--cv-ridge-top"); col.ink = cssVar("--cv-ink");
-      col.crest = hexToRgb(cssVar("--crest")); col.trough = hexToRgb(cssVar("--trough"));
+      col.crest = hexToRgb(cssVar("--signal")); col.trough = hexToRgb(cssVar("--trough"));
     }
 
     function resize() {
       var cssW = canvas.clientWidth || canvas.parentElement.clientWidth || 600;
-      var cssH = Math.round(clamp(cssW * 0.44, 230, 430));
+      var cap = parseFloat(ix.getAttribute("data-stage-h")) || 360;
+      var cssH = Math.round(clamp(Math.min(cssW * 0.56, cap), wideQuery.matches ? 150 : 120, 460));
+      if (Math.abs(cssH - H) < 1 && cssW === W) return;
       canvas.style.height = cssH + "px";
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       W = cssW; H = cssH; scale = H / VIEW_MM;
@@ -246,11 +337,11 @@
     }
 
     function label(text, x, y, align) {
-      ctx.font = "500 12px " + (cssVar("--sans") || "sans-serif");
+      ctx.font = "600 12.5px " + (cssVar("--sans") || "sans-serif");
       var w = ctx.measureText(text).width + 12;
       var bx = align === "right" ? x - w : x;
-      ctx.globalAlpha = 0.86; ctx.fillStyle = col.floor;
-      if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(bx, y - 10, w, 20, 6); ctx.fill(); } else ctx.fillRect(bx, y - 10, w, 20);
+      ctx.globalAlpha = 0.88; ctx.fillStyle = col.floor;
+      if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(bx, y - 10, w, 20, 5); ctx.fill(); } else ctx.fillRect(bx, y - 10, w, 20);
       ctx.globalAlpha = 1; ctx.fillStyle = col.ink; ctx.textBaseline = "middle"; ctx.textAlign = "left";
       ctx.fillText(text, bx + 6, y + 0.5);
       return w;
@@ -273,7 +364,7 @@
           var amp = Math.sqrt(sig0 / sig) * Math.exp(-(dyBase * dyBase) / (2 * sig * sig) - 0.006 * L * x);
           var r = L > 0 ? Math.sqrt((x + x0) * (x + x0) + L * y * y) - x0 : x;
           var v = amp * Math.cos(k * r - phase);
-          var a = Math.min(1, Math.pow(Math.abs(v), 0.85)) * 235;
+          var a = Math.min(1, Math.pow(Math.abs(v), 0.85)) * 225;
           var c = v >= 0 ? cr : tr;
           data[p++] = c[0]; data[p++] = c[1]; data[p++] = c[2]; data[p++] = a;
         }
@@ -285,7 +376,6 @@
       ctx.drawImage(fieldCv, 0, 0, cols, rows, 0, 0, canvas.width, canvas.height);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // overlay labels
       var lpx = st.lambda * scale;
       var wlText = "one wavelength: " + trim(st.lambda, 1) + " mm";
       if (lpx < W - 30) {
@@ -295,7 +385,7 @@
         ctx.moveTo(bx + lpx, by - 5); ctx.lineTo(bx + lpx, by + 5); ctx.stroke();
         label(wlText, 12, 14);
       } else {
-        label(wlText + " (longer than this picture)", 12, 14);
+        label(wlText + (W > 420 ? " (longer than this picture)" : ""), 12, 14);
       }
       label("signal in →", 10, H / 2 - RIDGE_HALF * scale - 14);
       label("ridge", W - 10, H / 2, "right");
@@ -320,7 +410,6 @@
       var st = state();
       $("#hero-freq-out").textContent = trim(st.f, 1) + " GHz";
       $("#hero-gap-out").textContent = trim(st.gap, 2) + " mm";
-      // band strip sits on the same scale as the slider (2 to 35 GHz)
       var band = $("#hero-band"), bl = $("#hero-band-label");
       if (st.hasBand) {
         var a = (BAND_LO - 2) / 33 * 100, b = (Math.min(st.hi, 35) - 2) / 33 * 100;
@@ -331,28 +420,28 @@
       }
       var box = $("#hero-status"), verdict = $("#hero-verdict"), text = $("#hero-text");
       var hiTxt = st.gap === 1 ? "23" : trim(st.hi, 0);
-      var toy = st.gap === 1 ? "" : ", a toy estimate for this gap";
       var lam = trim(st.lambda, 1);
+      var leakWord = st.L < 1 ? "Starting to leak" : "Leaking";
       var msg;
       if (st.side === "in") {
         verdict.textContent = "Trapped";
-        msg = trim(st.f, 1) + " GHz is inside the fence’s stop band (about 10 to " + hiTxt + " GHz" + toy +
-          "). The space between the lid and the pin-tops is too thin for the wave to enter, so it stays on the ridge.";
+        msg = trim(st.f, 1) + " GHz is inside the stop band (about 10 to " + hiTxt + " GHz" + (st.gap === 1 ? "" : ", toy estimate") +
+          "). The gap above the pins is too thin for the wave to enter, so it stays on the ridge.";
       } else if (st.side === "none") {
         verdict.textContent = "Leaking";
-        msg = "With a gap this large there is no stop band left at any frequency. The fence never closes, and the wave spreads out between the plates.";
+        msg = "With a gap this large there is no stop band at any frequency. The wave spreads out between the plates.";
       } else if (st.side === "below") {
-        verdict.textContent = st.L < 1 ? "Starting to leak" : "Leaking";
-        msg = trim(st.f, 1) + " GHz is below the stop band, which starts near 10 GHz. One wave is " + lam +
-          " mm long here, so the pins are far shorter than a quarter of it. To this wave they are just bumps on the floor, and it spreads out sideways.";
+        verdict.textContent = leakWord;
+        msg = trim(st.f, 1) + " GHz is below the stop band. One wave is " + lam +
+          " mm long, so the pins are far shorter than a quarter of it. To this wave they are just bumps, and it spreads sideways.";
       } else if (st.f < 23) {
-        verdict.textContent = st.L < 1 ? "Starting to leak" : "Leaking";
-        msg = "With a " + trim(st.gap, 2) + " mm gap the fence only holds up to about " + hiTxt + " GHz (toy estimate), and " +
-          trim(st.f, 1) + " GHz is beyond that. A bigger gap gives the wave room to slip between the lid and the pins. The thesis’s basic requirement is a gap smaller than a quarter wavelength, and in practice much smaller.";
+        verdict.textContent = leakWord;
+        msg = "A " + trim(st.gap, 2) + " mm gap only holds the fence up to about " + hiTxt +
+          " GHz (toy estimate). The bigger gap gives the wave room to slip over the pins.";
       } else {
-        verdict.textContent = st.L < 1 ? "Starting to leak" : "Leaking";
-        msg = trim(st.f, 1) + " GHz is above the stop band, which ends near " + hiTxt + " GHz" + (st.gap === 1 ? "" : " for this gap (toy estimate)") +
-          ". The wave is now short enough (" + lam + " mm) for new wave patterns to fit between the pins and the lid, and they carry energy away sideways.";
+        verdict.textContent = leakWord;
+        msg = trim(st.f, 1) + " GHz is above the stop band, which ends near " + hiTxt + " GHz" + (st.gap === 1 ? "" : " (toy estimate)") +
+          ". The wave is now short enough (" + lam + " mm) for new patterns to fit between the pins, and they carry energy away.";
       }
       text.textContent = msg;
       box.classList.toggle("is-bad", st.side !== "in");
@@ -366,13 +455,15 @@
         b.classList.toggle("is-on", parseFloat(b.getAttribute("data-hero-preset")) === st.f && st.gap === 1);
       });
       if (!playing || !visible) draw();
+      return st;
     }
+    function interacted() { var st = updateUI(); tried("hero", st.side === "below"); }
 
-    fIn.addEventListener("input", updateUI);
-    gIn.addEventListener("input", updateUI);
+    fIn.addEventListener("input", interacted);
+    gIn.addEventListener("input", interacted);
     $$("[data-hero-preset]").forEach(function (b) {
       b.addEventListener("click", function () {
-        fIn.value = b.getAttribute("data-hero-preset"); gIn.value = 1; updateUI();
+        fIn.value = b.getAttribute("data-hero-preset"); gIn.value = 1; interacted();
       });
     });
     function setPlaying(on) {
@@ -388,14 +479,14 @@
         visible = entries[0].isIntersecting; kick();
       }, { threshold: 0.05 }).observe(canvas);
     }
+    ix.addEventListener("ixfit", function () { resize(); updateUI(); });
     var rt = 0;
-    window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { resize(); updateUI(); }, 80); });
-    onTheme(function () { readColors(); drawStatic(); draw(); });
+    window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { resize(); updateUI(); }, 90); });
     readColors(); resize(); setPlaying(playing); updateUI();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { draw(); });
   }
 
-  /* ------------------------------------------------------------------ START HERE: wavelength ruler */
+  /* ------------------------------------------------------------------ wavelength ruler */
   function initRuler() {
     var root = $("#ruler-svg"), input = $("#ruler-freq");
     var X0, PX_CM, BASE = 78, AMP = 30, wave, bracket, bl;
@@ -404,7 +495,7 @@
       X0 = narrow ? 18 : 30; PX_CM = narrow ? 32 : 58;
       root.setAttribute("viewBox", "0 0 " + (X0 * 2 + PX_CM * 10) + " 170");
       var gRuler = svg("g", {}, root);
-      svg("rect", { x: X0 - 8, y: 118, width: PX_CM * 10 + 16, height: 34, rx: 5, class: "s-metal", opacity: 0.28 }, gRuler);
+      svg("rect", { x: X0 - 8, y: 118, width: PX_CM * 10 + 16, height: 34, rx: 4, class: "s-metal", opacity: 0.22 }, gRuler);
       for (var mm = 0; mm <= 100; mm++) {
         var x = X0 + mm * PX_CM / 10, big = mm % 10 === 0, mid = mm % 5 === 0;
         svg("line", { x1: x, x2: x, y1: 118, y2: 118 + (big ? 14 : mid ? 10 : 6), class: "s-axis", "stroke-width": big ? 1.4 : 0.8 }, gRuler);
@@ -429,38 +520,49 @@
       bl.setAttribute("x", X0); bl.textContent = "one wave: " + trim(cm, 2) + " cm";
       $("#ruler-freq-out").textContent = trim(f, 1) + " GHz";
       $("#ruler-text").textContent = "At " + trim(f, 1) + " GHz one wave is " + trim(cm, 2) + " cm long. A quarter of that is " +
-        trim(75 / f, 1) + " mm, which is the height a metal pin needs to act as part of a wave fence at this frequency.";
+        trim(75 / f, 1) + " mm: roughly how tall a pin must be to fence in this frequency.";
     }
-    input.addEventListener("input", update);
-    onNarrow(build);
+    input.addEventListener("input", function () { update(); tried("ruler"); });
+    onNarrow(build, root, 560);
   }
 
-  /* ------------------------------------------------------------------ PROBLEM: imperfect joint toggle */
+  /* ------------------------------------------------------------------ problem: imperfect joint toggle */
   function initProblem() {
     var fig = $("#problem-fig"), toggle = $("#crack-toggle");
+    var intro = $("#problem-text").textContent;
     function update() {
       var on = toggle.checked;
       fig.classList.toggle("is-cracked", on);
-      $("#hollow-verdict-text").textContent = on ? "Leaking through the seam" : "Low loss, if the seam is perfect";
-      $("#rgw-verdict-text").textContent = on ? "Unaffected: there is no seam to fail" : "Low loss, no contact needed";
+      $("#hollow-state-text").textContent = on ? "Leaking through the seam" : "Efficient, if the seam is perfect";
+      $("#rgw-state-text").textContent = on ? "Unaffected: no seam to fail" : "Efficient, no contact needed";
+      $("#problem-text").textContent = on
+        ? "The pipe's lower half has dropped by a hair, and energy now escapes through the seam on both sides."
+        : intro;
     }
-    toggle.addEventListener("change", update);
+    toggle.addEventListener("change", function () { update(); tried("problem", toggle.checked); });
     update();
   }
 
-  /* ------------------------------------------------------------------ generic horizontal band chart (HTML bars) */
-  var KIND_TEXT = { meas: "Measured on hardware", sim: "Computer simulation", rule: "Rule-of-thumb formula" };
+  /* ------------------------------------------------------------------ horizontal band chart (HTML bars) */
+  var KIND_TEXT = { meas: "measured", sim: "simulated", rule: "rule of thumb" };
+  function detailHtml(row) {
+    var ev = row.kind === "rule" ? "" : ' <span class="ev ev-' + row.kind + '">' + KIND_TEXT[row.kind] + "</span>";
+    return '<p class="detail-title">' + esc(row.label) + "</p>" +
+      "<p>" + trim(row.a, 2) + "–" + trim(row.b, 2) + " GHz" + ev + "</p>" +
+      (row.note ? "<p>" + esc(row.note) + "</p>" : "") +
+      (row.page ? '<p class="detail-meta">Thesis ' + esc(row.page) + "</p>" : "");
+  }
   function bandChart(container, cfg) {
     container.textContent = "";
-    var span = cfg.max - cfg.min;
+    var span = cfg.max - cfg.min, bars = [];
     function pct(v) { return (clamp(v, cfg.min, cfg.max) - cfg.min) / span * 100; }
-    var root = h("div", { class: "bc" + (cfg.tight ? " bc-tight" : "") });
+    var root = h("div", { class: "bc" + (cfg.tight ? " bc-tight" : "") + (cfg.onSelect ? "" : " bc-static") });
     var axisTrack = h("div", { class: "bc-track" });
     cfg.ticks.forEach(function (t, i) {
       axisTrack.appendChild(h("span", { class: "bc-tick", style: "left:" + pct(t) + "%", text: t + (i === cfg.ticks.length - 1 ? " GHz" : "") }));
     });
     root.appendChild(h("div", { class: "bc-axis", "aria-hidden": "true" }, [h("div", { class: "bc-label bc-axis-title", text: cfg.axisTitle || "" }), axisTrack]));
-    cfg.rows.forEach(function (row) {
+    cfg.rows.forEach(function (row, ri) {
       var track = h("div", { class: "bc-track" });
       cfg.ticks.forEach(function (t) { track.appendChild(h("span", { class: "bc-gl", style: "left:" + pct(t) + "%" })); });
       (cfg.refs || []).forEach(function (r) {
@@ -468,19 +570,17 @@
       });
       if (row.a !== null && row.b > row.a) {
         var a = pct(row.a), b = pct(row.b);
-        var valText = trim(row.a, 2) + "–" + trim(row.b, 2);
-        var bar = h("span", {
-          class: "bc-bar is-" + row.kind, tabindex: "0", role: "img",
-          style: "left:" + a + "%;width:" + (b - a) + "%",
-          "aria-label": row.label + ": " + trim(row.a, 2) + " to " + trim(row.b, 2) + " gigahertz. " + KIND_TEXT[row.kind] + ". " + (row.note || "")
-        });
-        var tipHtml = "<strong>" + row.label + "</strong>" + valText + " GHz · " + KIND_TEXT[row.kind] +
-          (row.note ? "<br>" + row.note : "") + (row.page ? "<br><em>Thesis " + row.page + "</em>" : "");
-        bar.addEventListener("mouseenter", function () { showTip(bar, tipHtml); });
-        bar.addEventListener("mouseleave", function () { hideTip(120); });
-        bar.addEventListener("focus", function () { showTip(bar, tipHtml); });
-        bar.addEventListener("blur", function () { hideTip(120); });
-        bar.addEventListener("click", function (e) { e.stopPropagation(); showTip(bar, tipHtml); });
+        var valText = trim(row.a, cfg.digits || 2) + "–" + trim(row.b, cfg.digits || 2);
+        var label = row.label + ": " + trim(row.a, 2) + " to " + trim(row.b, 2) + " gigahertz, " + KIND_TEXT[row.kind] + ".";
+        var bar;
+        if (cfg.onSelect) {
+          bar = h("button", { type: "button", class: "bc-bar is-" + row.kind, style: "left:" + a + "%;width:" + (b - a) + "%",
+            "aria-label": label, "aria-pressed": "false" });
+          bar.addEventListener("click", function () { select(ri, true); });
+        } else {
+          bar = h("span", { class: "bc-bar is-" + row.kind, role: "img", style: "left:" + a + "%;width:" + (b - a) + "%", "aria-label": label });
+        }
+        bars[ri] = bar;
         track.appendChild(bar);
         var val = h("span", { class: "bc-val", "aria-hidden": "true", text: valText });
         if (b > 78) val.style.right = (100 - a) + "%"; else val.style.left = b + "%";
@@ -493,18 +593,22 @@
       root.appendChild(h("div", { class: "bc-row" }, [lab, track]));
     });
     container.appendChild(root);
+    function select(i, byUser) {
+      bars.forEach(function (b, j) { if (b) { b.classList.toggle("is-sel", j === i); b.setAttribute("aria-pressed", j === i ? "true" : "false"); } });
+      cfg.onSelect(cfg.rows[i], byUser);
+    }
+    return { select: select };
   }
 
-  /* ------------------------------------------------------------------ FENCE: band-gap rule-of-thumb calculator */
+  /* ------------------------------------------------------------------ the pin fence: rule-of-thumb calculator */
   // Pin fences used in the thesis: pin height d and gap h (mm), and the stop band its simulations report (GHz).
-  // Note: "main" uses Table 3.2's dimensions; its 10-23 GHz band is Chapter 2's result for pins with the same
+  // "main" uses Table 3.2's dimensions; its 10-23 GHz band is Chapter 2's result for pins with the same
   // spacing, width and gap. The thesis does not state the Chapter 2 pin height, so the two are not called identical.
   var FENCES = {
-    main:    { d: 5,   h: 1,     sim: [10, 23],   what: "Chapter 2\u2019s pins (same spacing, width and gap; height not stated)", sub: "Ch. 2 pins, same spacing and gap", page: "Ch. 2, p. 32",
-               extra: " For exactly these dimensions (Table 3.2), Chapter 3 quotes a simulated ratio of 2.39 : 1 (p. 73).", tail: " Either way, the real band is far wider than the formula\u2019s 1.67 : 1." },
-    test:    { d: 3,   h: 0.5,   sim: [17, 39],   what: "a waveguide built from these pins", page: "Ch. 3, pp. 63, 70" },
-    coupler: { d: 4.7, h: 1,     sim: [11, 25],   what: "pins alone", page: "Ch. 4, pp. 100–102" },
-    divider: { d: 6,   h: 0.625, sim: [10, 20.5], what: "pins with the ridge", page: "Ch. 4, pp. 92–93" }
+    main:    { d: 5,   h: 1,     sim: [10, 23],   what: "Chapter 2’s pins", sub: "Ch. 2 pins", page: "Ch. 2, p. 32" },
+    test:    { d: 3,   h: 0.5,   sim: [17, 39],   what: "a waveguide built from these pins", sub: "with the ridge", page: "Ch. 3, pp. 63, 70" },
+    coupler: { d: 4.7, h: 1,     sim: [11, 25],   what: "these pins alone", sub: "pins alone", page: "Ch. 4, pp. 100–102" },
+    divider: { d: 6,   h: 0.625, sim: [10, 20.5], what: "these pins with the ridge", sub: "with the ridge", page: "Ch. 4, pp. 92–93" }
   };
   function initFence() {
     var root = $("#fence-svg"), dIn = $("#fence-d"), hIn = $("#fence-h");
@@ -517,8 +621,8 @@
     var lid = svg("rect", { x: 20, width: 260, height: 10, rx: 2, class: "s-metal-dark" }, root);
     var gapGlow = svg("rect", { x: 20, width: 260, class: "s-band", "stroke-width": 0 }, root);
     var dimD = svg("path", { class: "s-dim" }, root), dimH = svg("path", { class: "s-dim" }, root);
-    var txtD = svg("text", { class: "s-lbl-strong", "text-anchor": "end" }, root);
-    var txtH = svg("text", { class: "s-lbl-strong" }, root);
+    var txtD = svg("text", { class: "s-lbl-strong s-lbl-lg", "text-anchor": "end" }, root);
+    var txtH = svg("text", { class: "s-lbl-strong s-lbl-lg" }, root);
     svg("text", { x: 24, y: 248, class: "s-lbl", text: "floor" }, root);
     var txtLid = svg("text", { x: 24, class: "s-lbl", text: "lid" }, root);
 
@@ -532,8 +636,8 @@
       var xd = CX - 1.5 * S - 9, xh = CX + 1.5 * S + 10;
       dimD.setAttribute("d", "M" + (xd - 4) + " " + top + "h8M" + xd + " " + top + "V" + FLOOR + "M" + (xd - 4) + " " + FLOOR + "h8");
       dimH.setAttribute("d", "M" + (xh - 4) + " " + lidY + "h8M" + xh + " " + lidY + "V" + top + "M" + (xh - 4) + " " + top + "h8");
-      txtD.setAttribute("x", xd - 7); txtD.setAttribute("y", (top + FLOOR) / 2 + 4); txtD.textContent = "d";
-      txtH.setAttribute("x", xh + 7); txtH.setAttribute("y", (top + lidY) / 2 + 4); txtH.textContent = "h";
+      txtD.setAttribute("x", xd - 7); txtD.setAttribute("y", (top + FLOOR) / 2 + 5); txtD.textContent = "d";
+      txtH.setAttribute("x", xh + 7); txtH.setAttribute("y", (top + lidY) / 2 + 5); txtH.textContent = "h";
 
       var f1 = 75 / d, f2 = 150 / (d + g), ratio = f2 / f1, ok = ratio > 1.001;
       $("#fence-d-out").textContent = fmt(d, 1) + " mm";
@@ -541,51 +645,53 @@
       $("#fence-f1").textContent = fmt(f1, 1) + " GHz";
       $("#fence-f2").textContent = fmt(f2, 1) + " GHz";
       $("#fence-ratio").textContent = ok ? fmt(ratio, 2) + " : 1" : "no band";
-      $("#fence-ratio").parentNode.classList.toggle("is-bad", !ok);
+      $("#fence-ratio-box").classList.toggle("is-bad", !ok);
 
       var preset = active ? FENCES[active] : null;
-      var rows = [{ label: "Rule of thumb", a: ok ? f1 : null, b: f2, kind: "rule", empty: "no stop band",
-        note: "From the two quick formulas: c/(4d) to c/(2(d+h)).", page: "Ch. 3, Sec. 3.2.2" }];
-      if (preset) rows.push({ label: "Full simulation", sub: preset.sub || preset.what, a: preset.sim[0], b: preset.sim[1], kind: "sim",
-        note: "Stop band reported by the thesis for " + preset.what + ".", page: preset.page });
-      bandChart($("#fence-axis"), { min: 0, max: 75, ticks: [0, 15, 30, 45, 60, 75], rows: rows, tight: true });
+      var rows = [{ label: "Rule of thumb", a: ok ? f1 : null, b: f2, kind: "rule", empty: "no stop band" }];
+      if (preset) rows.push({ label: "Thesis simulation", sub: preset.sub, a: preset.sim[0], b: preset.sim[1], kind: "sim" });
+      bandChart($("#fence-axis"), { min: 0, max: 75, ticks: [0, 15, 30, 45, 60, 75], rows: rows, tight: true, digits: 1 });
 
       var msg;
       if (!ok) {
-        msg = "No stop band. When the gap is as tall as the pin or taller, the frequency where the fence fails drops to or below the frequency where it starts working. Shrink the gap or lengthen the pin.";
+        msg = "No stop band. With the gap as tall as the pin, the fence fails before it starts. Shrink the gap or lengthen the pin.";
       } else {
-        msg = "Rule of thumb: these pins block sideways travel from about " + fmt(f1, 1) + " to " + fmt(f2, 1) + " GHz.";
-        if (preset) msg += " The thesis’s full simulation for " + preset.what + " gives about " + trim(preset.sim[0], 1) + " to " +
-          trim(preset.sim[1], 1) + " GHz (" + preset.page + ")." + (preset.extra || "") + (preset.tail || " The real band starts much lower than the formula suggests.");
-        else if (g > d * 0.5) msg += " The gap is more than half the pin height, so the band is narrow. The thesis’s fences all use a gap of roughly a fifth of the pin height or less.";
-        else msg += " Taller pins move the whole band down. A smaller gap pushes the top edge up and widens it.";
+        msg = "Rule of thumb: about " + fmt(f1, 1) + " to " + fmt(f2, 1) + " GHz, a ratio of " + fmt(ratio, 2) + " : 1.";
+        if (preset) msg += " Thesis simulation of " + preset.what + ": about " + trim(preset.sim[0], 1) + " to " +
+          trim(preset.sim[1], 1) + " GHz (" + preset.page + ").";
+        else if (g > d * 0.5) msg += " The gap is more than half the pin height, so the band is narrow.";
+        else msg += " Taller pins move the band down; a thinner gap widens it.";
       }
       $("#fence-text").textContent = msg;
       $$("[data-fence-preset]").forEach(function (b) { b.classList.toggle("is-on", b.getAttribute("data-fence-preset") === active); });
     }
-    function manual() { active = null; update(); }
-    dIn.addEventListener("input", manual); hIn.addEventListener("input", manual);
+    dIn.addEventListener("input", function () { active = null; update(); tried("fence"); });
+    hIn.addEventListener("input", function () { active = null; update(); });
     $$("[data-fence-preset]").forEach(function (b) {
       b.addEventListener("click", function () {
+        var prevD = parseFloat(dIn.value);
         active = b.getAttribute("data-fence-preset");
         dIn.value = FENCES[active].d; hIn.value = FENCES[active].h; update();
+        tried("fence", FENCES[active].d !== prevD);
       });
     });
     update();
   }
 
-  /* ------------------------------------------------------------------ CH 2: band chart and decibel slider */
+  /* ------------------------------------------------------------------ chapter 2: connector chart and decibel slider */
   var RADAR = [[13.25, 14.2], [15.5, 17.5]]; // airborne radar bands, Ch. 2 p. 16
+  var CH2_ROWS = [
+    { label: "What the pins allow", sub: "the band on offer", a: 10, b: 23, kind: "sim", note: "Stop band of the pins used in this chapter, about 2.3 : 1.", page: "Ch. 2, p. 32" },
+    { label: "Old probe, open end", sub: "judged at −10 dB", a: 12.5, b: 17, kind: "sim", note: "The classic probe-in-a-hole design, judged at −10 dB. About a third of the band.", page: "Ch. 2, p. 17" },
+    { label: "Old probe, shorted end", sub: "judged at −10 dB", a: 11.5, b: 19, kind: "sim", note: "An improved version of the probe, judged at −10 dB. About half of the band.", page: "Ch. 2, p. 18" },
+    { label: "New connector, two back to back", sub: "below −18 dB", a: 10, b: 23, kind: "meas", note: "Designed for 10 to 25 GHz (2.5 : 1). The measurement, plotted from 10 to 23 GHz, stays below −18 dB.", page: "Ch. 2, pp. 23, 33–35" },
+    { label: "Waveguide with new connectors", sub: "limited by the pins", a: 12.5, b: 23, kind: "meas", note: "Measured and simulated curves agree closely. The 12.5 GHz lower edge comes from the finite rows of pins, not the connector.", page: "Ch. 2, pp. 20–21, 33–35" }
+  ];
   function initCh2() {
+    var detail = $("#ch2-detail");
     bandChart($("#ch2-chart"), {
-      min: 8, max: 27, ticks: [10, 15, 20, 25], refs: RADAR,
-      rows: [
-        { label: "What the pin fence allows", sub: "the band on offer", a: 10, b: 23, kind: "sim", note: "Stop band of the pins, about 2.3 : 1.", page: "Ch. 2, p. 32" },
-        { label: "Old connector, open end", sub: "judged at −10 dB", a: 12.5, b: 17, kind: "sim", note: "The classic probe-in-a-hole design. About a third of the band.", page: "Ch. 2, p. 17" },
-        { label: "Old connector, shorted end", sub: "judged at −10 dB", a: 11.5, b: 19, kind: "sim", note: "An improved version. About half of the band.", page: "Ch. 2, p. 18" },
-        { label: "New five-step connector", sub: "design target, −15 dB", a: 10, b: 25, kind: "meas", note: "Two connectors back to back measured better than −18 dB across the band.", page: "Ch. 2, pp. 23, 33" },
-        { label: "Finished waveguide with new connectors", sub: "limited by the pins, not the connector", a: 12.5, b: 23, kind: "meas", note: "Measured and simulated curves agree closely.", page: "Ch. 2, pp. 33–35" }
-      ]
+      min: 8, max: 27, ticks: [10, 15, 20, 25], refs: RADAR, rows: CH2_ROWS,
+      onSelect: function (row, byUser) { detail.innerHTML = detailHtml(row); if (byUser) tried("ch2"); }
     });
     var db = $("#db-in");
     function update() {
@@ -601,7 +707,7 @@
     update();
   }
 
-  /* ------------------------------------------------------------------ CH 3a: counting ripples (toy test piece) */
+  /* ------------------------------------------------------------------ chapter 3a: counting ripples (toy test piece) */
   function initRipple() {
     var root = $("#ripple-svg"), input = $("#ripple-f");
     var U0 = 0.06, U1 = 0.40, U2 = 0.60, NA = 5.5, NB = 6.5, G = 0.5;
@@ -640,31 +746,31 @@
       X0 = narrow ? 40 : 70; X1 = VW - (narrow ? 10 : 20);
       SX = narrow ? X0 : 170; SW = narrow ? X1 - X0 : 430;
       var mid = (ux(U1) + ux(U2)) / 2, k;
-      // scenery
       [[TA - 8, BA], [TB - 4, BB]].forEach(function (yy) {
         svg("rect", { x: ux(U1), y: yy[0], width: ux(U2) - ux(U1), height: yy[1] - yy[0], class: "s-band" }, root);
         svg("rect", { x: ux(0), y: yy[0], width: ux(U0) - ux(0), height: yy[1] - yy[0], class: "s-dead" }, root);
       });
-      svg("text", { x: mid, y: TA + 8, "text-anchor": "middle", class: "s-lbl-strong", text: narrow ? "band" : "band gap" }, root);
-      svg("text", { x: mid, y: TA + 24, "text-anchor": "middle", class: narrow ? "s-lbl-strong" : "s-lbl", text: narrow ? "gap" : "nothing gets through" }, root);
-      svg("text", { x: mid, y: (TB + BB) / 2 + 4, "text-anchor": "middle", class: "s-lbl", text: narrow ? "no dots" : "no dots here" }, root);
-      svg("text", { x: X0, y: 14, class: "s-lbl-strong", text: "1. Signal that gets through the test piece" }, root);
+      var labels = svg("g", {}, null);
+      svg("text", { x: mid, y: TA + 8, "text-anchor": "middle", class: "s-lbl-strong s-halo-soft", text: narrow ? "band" : "band gap" }, labels);
+      svg("text", { x: mid, y: TA + 24, "text-anchor": "middle", class: (narrow ? "s-lbl-strong" : "s-lbl") + " s-halo-soft", text: narrow ? "gap" : "nothing gets through" }, labels);
+      svg("text", { x: mid, y: (TB + BB) / 2 + 4, "text-anchor": "middle", class: "s-lbl s-halo-soft", text: narrow ? "no dots" : "no dots here" }, labels);
+      svg("text", { x: X0, y: 14, class: "s-lbl-strong", text: narrow ? "1. Signal that gets through" : "1. Signal that gets through the test piece" }, root);
       svg("path", { d: "M" + X0 + " " + TA + "V" + BA + "H" + X1, class: "s-axis" }, root);
       svg("text", { x: X0 - 6, y: TA + 4, "text-anchor": "end", class: "s-num", text: "all" }, root);
       svg("text", { x: X0 - 6, y: BA + 4, "text-anchor": "end", class: "s-num", text: "none" }, root);
       var d = "";
       for (k = 0; k <= 900; k++) { var u = k / 900; d += (k ? "L" : "M") + ux(u).toFixed(1) + " " + (BA - (BA - TA - 6) * trans(u)).toFixed(1); }
-      svg("path", { d: d, class: "s-wave", "stroke-width": narrow ? 2 : 2.6 }, root);
+      svg("path", { d: d, class: "s-wave", "stroke-width": narrow ? 2 : 2.4 }, root);
 
       svg("text", { x: X0, y: SY - 10, class: "s-lbl-strong", text: narrow ? "2. Wave inside the piece" : "2. Wave pattern inside the test piece right now" }, root);
-      svg("rect", { x: SX, y: SY, width: SW, height: SH, rx: 6, class: "s-metal", opacity: 0.25 }, root);
-      var strip = svg("path", { class: "s-fill-crest", opacity: 0.8 }, root);
+      svg("rect", { x: SX, y: SY, width: SW, height: SH, rx: 6, class: "s-metal", opacity: 0.22 }, root);
+      var strip = svg("path", { class: "s-fill-crest", opacity: 0.75 }, root);
       var stripTxt = narrow
         ? svg("text", { x: X1, y: SY - 10, "text-anchor": "end", class: "s-lbl" }, root)
         : svg("text", { x: SX + SW + 10, y: SY + SH / 2 + 4, class: "s-lbl" }, root);
       if (!narrow) svg("text", { x: SX - 10, y: SY + SH / 2 + 4, "text-anchor": "end", class: "s-lbl", text: "signal in →" }, root);
 
-      svg("text", { x: X0, y: TB - 14, class: "s-lbl-strong", text: "3. The dispersion curve, one dot per peak" }, root);
+      svg("text", { x: X0, y: TB - 14, class: "s-lbl-strong", text: narrow ? "3. Dispersion curve, one dot per peak" : "3. The dispersion curve, one dot per peak" }, root);
       svg("path", { d: "M" + X0 + " " + TB + "V" + BB + "H" + X1, class: "s-axis" }, root);
       for (k = 1; k <= 6; k++) {
         svg("line", { x1: X0, x2: X1, y1: ny(k), y2: ny(k), class: "s-grid" }, root);
@@ -676,6 +782,7 @@
       var dots = peaks.map(function (p) { return svg("circle", { cx: ux(p.u), cy: ny(p.n), r: narrow ? 4.5 : 5.5, class: "s-dot-pending" }, root); });
       var marker = svg("line", { y1: TA - 8, y2: BA, class: "s-marker" }, root);
       var marker2 = svg("line", { y1: TB - 4, y2: BB, class: "s-marker" }, root);
+      root.appendChild(labels);
       var knob = svg("circle", { r: 6, class: "s-fill-accent" }, root);
 
       update = function () {
@@ -696,7 +803,6 @@
           if (Math.abs(u - p.u) < 0.004) onPeak = p;
         });
         lineA.setAttribute("d", da); lineB.setAttribute("d", dbp);
-        // pattern inside the piece
         var sd = "M" + SX + " " + (SY + SH), steps = 160, j;
         for (j = 0; j <= steps; j++) {
           var s = j / steps, amp;
@@ -707,31 +813,32 @@
         strip.setAttribute("d", sd + "L" + (SX + SW) + " " + (SY + SH) + "Z");
         var msg, out;
         if (u < U0) {
-          out = "below the setup’s limit";
+          out = "below the setup’s range";
           stripTxt.textContent = "no signal";
-          msg = "The test setup itself does not work this low, so nothing can be learned here. Real measurements have the same kind of limit: the thesis’s lab could only measure from 12.4 to 18 GHz.";
+          msg = "The test setup doesn’t work this low, so there’s nothing to learn here. Real labs have limits too: the thesis’s adapters covered only 12.4 to 18 GHz.";
         } else if (nNow === null) {
-          out = "inside the band gap";
+          out = "in the band gap";
           stripTxt.textContent = "dies away";
-          msg = "Nothing gets through. The wave fades out a short way into the piece because no wave can travel among the pins at this frequency. This empty stretch is the band gap. The dot count starts again on the far side.";
+          msg = "Nothing gets through. No wave can travel among the pins at this frequency, so it fades out a short way in. This empty stretch is the band gap.";
         } else {
           var inA = u <= U1, c = inA ? countA : countB;
           out = inA ? "lower pass band" : "upper pass band";
           stripTxt.textContent = fmt(nNow, 1) + " half-waves";
-          if (onPeak) msg = "Peak number " + onPeak.n + ". Exactly " + onPeak.n + " half-wave" + (onPeak.n > 1 ? "s fit" : " fits") + " along the piece, the echoes line up, and a new dot lands on the curve below.";
+          if (onPeak) msg = "Peak " + onPeak.n + ". Exactly " + onPeak.n + " half-wave" + (onPeak.n > 1 ? "s fit" : " fits") + " along the piece, the echoes line up, and a new dot lands on the curve.";
           else msg = "The signal gets through, more at some frequencies than others. You have passed " + c + " peak" + (c === 1 ? "" : "s") +
-            " in this band so far. Each one says: one more half-wave now fits inside the piece.";
+            " in this band so far. Each one means one more half-wave fits.";
         }
         $("#ripple-out").textContent = out;
         $("#ripple-text").textContent = msg;
+        return { inGap: u >= U0 && nNow === null };
       };
       update();
     }
-    input.addEventListener("input", function () { update(); });
-    onNarrow(build);
+    input.addEventListener("input", function () { var r = update(); tried("ripple", r.inGap); });
+    onNarrow(build, root);
   }
 
-  /* ------------------------------------------------------------------ CH 3b: schematic dispersion diagram */
+  /* ------------------------------------------------------------------ chapter 3b: schematic dispersion diagram */
   function initDispersion() {
     var root = $("#disp-svg");
     var mode = "cell", gCell, gRidge;
@@ -759,24 +866,18 @@
         text: narrow ? "Phase turn from one pin to the next" : "How far the wave’s phase turns from one pin to the next" }, root);
 
       gCell = svg("g", {}, root); gRidge = svg("g", {}, root);
-      // pins alone: stop band about 10 to 23 GHz
       svg("rect", { x: X0, y: fy(23), width: X1 - X0, height: 13 * PX, class: "s-band" }, gCell);
-      // with ridge: usable band 10.7 to 19.5 GHz, and the two slices lost
       svg("rect", { x: X0, y: fy(23), width: X1 - X0, height: 3.5 * PX, class: "s-band-lost" }, gRidge);
       svg("rect", { x: X0, y: fy(10.7), width: X1 - X0, height: 0.7 * PX, class: "s-band-lost" }, gRidge);
       svg("rect", { x: X0, y: fy(19.5), width: X1 - X0, height: 8.8 * PX, class: "s-band" }, gRidge);
-      // waves among the pins (always there)
       curve(function (p) { return 9.8 * Math.sin(p * Math.PI / 2); }, "s-mode", root);
       curve(function (p) { return 23.1 + 4.4 * p * p; }, "s-mode", root);
       curve(function (p) { return 23.8 + 5.4 * Math.pow(p, 1.5); }, "s-mode", root);
-      // extra waves once the ridge is added
       curve(function (p) { return 10.7 * Math.pow(Math.sin(p * Math.PI / 2), 0.7); }, "s-mode-extra", gRidge);
       curve(function (p) { return 19.5 + 3.2 * Math.pow(p, 1.4); }, "s-mode-extra", gRidge);
-      // the wanted wave rides the ridge: close to a straight line
       svg("line", { x1: fx(0), y1: fy(0), x2: fx(1), y2: fy(23), class: "s-ghost" }, gRidge);
       svg("line", { x1: fx(10.7 / 23), y1: fy(10.7), x2: fx(19.5 / 23), y2: fy(19.5), class: "s-wave", "stroke-width": 4 }, gRidge);
 
-      // annotations: to the right on wide screens, underneath on narrow ones
       var AX = narrow ? X0 : X1 + 18;
       function note(parent, y, strong, lines) {
         svg("text", { x: AX, y: y, class: "s-lbl-strong", text: strong }, parent);
@@ -784,7 +885,7 @@
       }
       if (narrow) {
         note(gCell, Y0 + 58, "Stop band of the pins alone", ["about 10 to 23 GHz, about 2.3 : 1 (Chapter 2 pins)", "no curve crosses it: nothing can travel"]);
-        note(gRidge, Y0 + 58, "Usable band with the ridge", ["10.7 to 19.5 GHz, ratio 1.82 : 1 (Chapter 3 square pin)", "the red-tinted slices are lost to unwanted waves"]);
+        note(gRidge, Y0 + 58, "Usable band with the ridge", ["10.7 to 19.5 GHz, ratio 1.82 : 1 (Chapter 3 square pin)", "the tinted slices are lost to unwanted waves"]);
       } else {
         note(gCell, fy(18), "Stop band of the pins alone", ["about 10 to 23 GHz", "about 2.3 : 1 (Chapter 2 pins)", "no curve crosses it:", "nothing can travel"]);
         note(gRidge, fy(17), "Usable band with the ridge", ["10.7 to 19.5 GHz", "ratio 1.82 : 1", "(Chapter 3 square pin)"]);
@@ -792,7 +893,7 @@
         svg("text", { x: AX, y: fy(9.2), class: "s-lbl", text: "lost here too" }, gRidge);
       }
       svg("text", { x: fx(0.50), y: fy(15.6), class: "s-lbl-strong s-halo-soft", "text-anchor": "end", text: "the wanted wave" }, gRidge);
-      svg("text", { x: fx(0.50), y: fy(15.6) + 15, class: "s-lbl", "text-anchor": "end", text: "riding the ridge" }, gRidge);
+      svg("text", { x: fx(0.50), y: fy(15.6) + 15, class: "s-lbl s-halo-soft", "text-anchor": "end", text: "riding the ridge" }, gRidge);
       svg("text", { x: fx(0.98), y: fy(7.4), class: "s-lbl", "text-anchor": "end", text: "waves among the pins" }, root);
       svg("text", { x: fx(0.02), y: fy(27.6), class: "s-lbl", text: "more waves among the pins" }, root);
       set(mode);
@@ -807,25 +908,27 @@
       });
       $("#disp-text").textContent = mode === "cell"
         ? "Pins alone: between about 10 and 23 GHz no curve exists, so no wave can travel through the pins. That is the stop band, and it looks generous."
-        : "With the ridge: the wanted wave appears as a nearly straight line through the gap. But extra unwanted waves (dashed) creep in at both edges. The waveguide is only usable where the wanted wave is alone. For Chapter 3\u2019s square pin that is 10.7 to 19.5 GHz, and its ratio drops from 2.39 for the pins alone to 1.82.";
+        : "With the ridge, the wanted wave is the nearly straight line. Unwanted waves (dashed) creep in at both edges, so the usable band shrinks to 10.7–19.5 GHz.";
     }
-    $$("[data-disp]").forEach(function (b) { b.addEventListener("click", function () { set(b.getAttribute("data-disp")); }); });
-    onNarrow(build);
+    $$("[data-disp]").forEach(function (b) {
+      b.addEventListener("click", function () { set(b.getAttribute("data-disp")); tried("disp", mode === "ridge"); });
+    });
+    onNarrow(build, root);
   }
 
-  /* ------------------------------------------------------------------ CH 3c: pin shapes */
+  /* ------------------------------------------------------------------ chapter 3c: pin shapes */
   // Bandwidth ratios from thesis Ch. 3, pp. 73-74 (simulated): pins alone, then with the ridge.
   var SHAPES = [
     { id: "square", name: "Square pin", sub: "the standard choice", alone: 2.39, ridge: 1.82,
-      text: "Square pin: the standard, easy to machine. Adding the ridge cuts its ratio from 2.39 to 1.82, so it keeps only 76.2% of what the pins alone promised." },
+      text: "The standard, and easy to machine. Adding the ridge cuts its ratio from 2.39 to 1.82, so it keeps 76.2% of what the pins alone promised." },
     { id: "cone", name: "Cone", sub: "narrower at the base", alone: 2.63, ridge: 2.04,
-      text: "Cone: 3 mm wide at the top and half that at the base. Better than the square pin on both counts (2.63, then 2.04 with the ridge, keeping 77.6%), but much harder to machine." },
+      text: "3 mm wide at the top and half that at the base. Better than the square pin (2.63 alone, 2.04 with the ridge, keeping 77.6%), but much harder to machine." },
     { id: "zcone", name: "Cone on its point", sub: "base shrunk to nothing", alone: 2.75, ridge: 2.68,
-      text: "Cone on its point: the best of all. It barely notices the ridge (2.75 to 2.68, keeping 97.5%). The thesis studies it as an extreme case and calls it almost impossible to manufacture." },
+      text: "The best of all: it barely notices the ridge (2.75 to 2.68, keeping 97.5%). The thesis studies it as an extreme case and calls it almost impossible to manufacture." },
     { id: "printed", name: "Printed cone", sub: "copper on circuit board", alone: 2.12, ridge: 2.04,
-      text: "Printed cone: the same outline printed flat in copper on a thin circuit board that stands on edge. Lower ratio alone (2.12) but it loses little to the ridge (2.04). The catch is making sure its tip really connects to the floor." },
+      text: "The same outline printed flat in copper on a thin board standing on edge. Lower alone (2.12), but it loses little to the ridge (2.04). The catch: making sure its tip really connects to the floor." },
     { id: "gprinted", name: "Grounded printed cone", sub: "the thesis’s proposal", alone: 2.2, ridge: 2.02,
-      text: "Grounded printed cone: the printed cone plus a 1 mm copper strip along the bottom that guarantees the connection. 2.2 alone and 2.02 with the ridge: nearly as good as the solid cone, and cheap to make." }
+      text: "The printed cone plus a 1 mm copper strip along the bottom that guarantees the connection. 2.2 alone and 2.02 with the ridge: nearly as good as the solid cone, and cheap to make." }
   ];
   function shapeIcon(id) {
     var s = svg("svg", { viewBox: "0 0 44 44", "aria-hidden": "true" });
@@ -861,7 +964,7 @@
       var btn = h("button", { type: "button", class: "sc-row", "aria-pressed": "false",
         "aria-label": sp.name + ": bandwidth ratio " + sp.alone + " for the pins alone, " + sp.ridge + " with the ridge" },
         [icon, name, h("span", { class: "sc-bars" }, [line("sc-alone", sp.alone), line("sc-ridge", sp.ridge)])]);
-      btn.addEventListener("click", function () { select(sp.id); });
+      btn.addEventListener("click", function () { select(sp.id); tried("shapes"); });
       box.appendChild(btn);
       return btn;
     });
@@ -869,13 +972,12 @@
       SHAPES.forEach(function (sp, i) {
         var on = sp.id === id;
         rows[i].classList.toggle("is-on", on); rows[i].setAttribute("aria-pressed", on ? "true" : "false");
-        if (on) $("#shapes-text").textContent = sp.text;
+        if (on) $("#shapes-text").innerHTML = '<span class="detail-title">' + esc(sp.name) + ".</span> " + esc(sp.text);
       });
     }
-    select("gprinted");
   }
 
-  /* ------------------------------------------------------------------ CH 4: background pins for the device sketches */
+  /* ------------------------------------------------------------------ chapter 4: background pins for the device sketches */
   function initDevices() {
     ["divider-pins", "coupler-pins"].forEach(function (id) {
       var g = document.getElementById(id);
@@ -884,10 +986,10 @@
     });
   }
 
-  /* ------------------------------------------------------------------ CH 5: circulator */
+  /* ------------------------------------------------------------------ chapter 5: circulator */
   function initCirculator() {
     var root = $("#circ-svg");
-    var C = { x: 210, y: 196 }, R = 40, ARM = 128;
+    var C = { x: 210, y: 192 }, R = 40, ARM = 124;
     var ANG = { 1: -90, 2: 30, 3: 150 };
     var ROLE = { 1: "transmitter", 2: "antenna", 3: "receiver" };
     function pt(deg, r) { var a = deg * Math.PI / 180; return { x: C.x + r * Math.cos(a), y: C.y + r * Math.sin(a) }; }
@@ -902,7 +1004,7 @@
     }
     var gp = svg("g", {}, root);
     for (var y = 20; y < 350; y += 20) for (var x = 20; x < 410; x += 20) {
-      if (Math.hypot(x - C.x, y - C.y) < 168 && distToArm(x, y) > 24) svg("rect", { x: x - 5, y: y - 5, width: 10, height: 10, rx: 1.5, class: "s-metal", opacity: 0.5 }, gp);
+      if (Math.hypot(x - C.x, y - C.y) < 166 && distToArm(x, y) > 24) svg("rect", { x: x - 5, y: y - 5, width: 10, height: 10, rx: 1.5, class: "s-metal", opacity: 0.4 }, gp);
     }
     [1, 2, 3].forEach(function (p) {
       var e = pt(ANG[p], ARM);
@@ -912,7 +1014,7 @@
     svg("circle", { cx: C.x, cy: C.y, r: R, class: "s-ferrite" }, root);
     var spin = svg("g", { fill: "none", stroke: "#fff", "stroke-width": 2.5, "stroke-linecap": "round", opacity: 0.9 }, root);
     var spinArc = svg("path", {}, spin), spinHead = svg("path", { fill: "#fff", stroke: "none" }, spin);
-    svg("text", { x: C.x, y: C.y + 4, "text-anchor": "middle", fill: "#fff", "font-size": 11, "font-weight": 600, text: "ferrite" }, root);
+    svg("text", { x: C.x, y: C.y + 4, "text-anchor": "middle", fill: "#fff", "font-size": 12, "font-weight": 600, text: "ferrite" }, root);
     var ports = {};
     [1, 2, 3].forEach(function (p) {
       var e = pt(ANG[p], ARM + 14);
@@ -951,9 +1053,10 @@
       trails.textContent = ""; pulseLayer.textContent = "";
       [1, 2, 3].forEach(function (p) { ports[p].setAttribute("class", "s-port"); });
     }
-    function send(p) {
+    function send(p, quietly) {
       clearState();
       lastPort = p;
+      if (!quietly) tried("circ", mag === 1);
       ports[p].classList.add("is-in");
       var outs = mag === 0 ? [next(p, 1), next(p, -1)] : [next(p, mag)];
       var quiet = mag === 0 ? [] : [next(p, -mag)];
@@ -967,16 +1070,16 @@
       var text = $("#circ-text");
       var o1 = outs[0], msg;
       if (mag === 0) {
-        msg = "Magnet removed: the ferrite now treats both directions alike. The signal from port " + p + " splits between ports " + outs[0] + " and " + outs[1] +
-          ", and part of it bounces straight back. No one-way behaviour.";
+        msg = "Magnet removed: the ferrite treats both directions alike. The signal from port " + p + " splits between ports " + outs[0] + " and " + outs[1] +
+          ", and part bounces back. No one-way behaviour.";
       } else {
         msg = "In at port " + p + ", out at port " + o1 + ". Port " + quiet[0] + " stays quiet.";
         if (mag === 1) {
-          if (p === 1) msg += " The transmitter’s signal reaches the antenna, and none of it hits the delicate receiver.";
-          if (p === 2) msg += " An echo arriving at the antenna goes to the receiver, not back into the transmitter.";
-          if (p === 3) msg += " The roundabout always passes a signal to the next exit, so port 3 leads on to port 1.";
+          if (p === 1) msg += " The transmitter reaches the antenna, and none of it hits the delicate receiver.";
+          if (p === 2) msg += " An echo at the antenna goes to the receiver, not back into the transmitter.";
+          if (p === 3) msg += " Each signal takes the next exit, so port 3 leads on to port 1.";
         } else {
-          msg += " With the magnet flipped the roundabout runs the other way round.";
+          msg += " With the magnet flipped, the roundabout runs the other way.";
         }
       }
       function finish() {
@@ -1006,75 +1109,83 @@
         mag = parseInt(b.getAttribute("data-circ-mag"), 10);
         $$("[data-circ-mag]").forEach(function (o) { var on = o === b; o.classList.toggle("is-on", on); o.setAttribute("aria-pressed", on ? "true" : "false"); });
         drawSpin();
-        if (lastPort) send(lastPort); else clearState();
+        if (lastPort) send(lastPort, true); else clearState();
       });
     });
     drawSpin();
   }
 
-  /* ------------------------------------------------------------------ CH 6a: fabric permittivity */
+  /* ------------------------------------------------------------------ chapter 6a: fabric permittivity */
   // Thesis Ch. 6, pp. 146 and 151: effective permittivity in the gap, and the material's own value.
   var SAMPLES = [
-    { id: "lz", name: "Circuit-board check piece", phrase: "the circuit-board check piece", sub: "known value 1.96", eff: 1.65, er: 1.92,
+    { id: "lz", name: "Circuit-board check piece", phrase: "the check piece", sub: "known value 1.96", eff: 1.65, er: 1.92,
       extra: "The maker’s value is 1.96, so the method is off by about 2%." },
     { id: "s1", name: "Fabric 1", phrase: "fabric 1", sub: "65% cotton, 35% polyester", eff: 1.33, er: 1.38,
-      extra: "An independent resonance measurement of this fabric gave 1.41." },
+      extra: "A resonance measurement from another study gave 1.41." },
     { id: "s2", name: "Fabric 2", phrase: "fabric 2", sub: "100% cotton", eff: 1.425, er: 1.53,
       extra: "Pure cotton slows the wave a little more than the blend." }
   ];
   function initFabric() {
-    var body = $("#fabric-body"), root = $("#fabric-svg");
-    var X0 = 52, X1 = 330, Y0 = 244, F0 = 13, F1 = 20, K = 15.5; // px per GHz of "air" phase
+    var list = $("#fabric-opts"), root = $("#fabric-svg");
+    var X0 = 56, X1 = 330, Y0 = 244, F0 = 13, F1 = 20, K = 15.5; // px per GHz of "air" phase
     function fx(f) { return X0 + (f - F0) / (F1 - F0) * (X1 - X0); }
     function fy(f, s) { return Y0 - (f * s - F0) * K - 14; }
     svg("path", { d: "M" + X0 + " 22V" + Y0 + "H" + (X1 + 16), class: "s-axis" }, root);
-    svg("text", { x: X0, y: Y0 + 18, "text-anchor": "middle", class: "s-num", text: "13" }, root);
-    svg("text", { x: X1, y: Y0 + 18, "text-anchor": "middle", class: "s-num", text: "20 GHz" }, root);
-    svg("text", { class: "s-lbl", "text-anchor": "middle", transform: "translate(22 133) rotate(-90)", text: "how fast the phase turns" }, root);
+    svg("text", { x: X0, y: Y0 + 20, "text-anchor": "middle", class: "s-num", text: "13" }, root);
+    svg("text", { x: X1, y: Y0 + 20, "text-anchor": "middle", class: "s-num", text: "20 GHz" }, root);
+    svg("text", { class: "s-lbl", "text-anchor": "middle", transform: "translate(26 133) rotate(-90)", text: "how fast the phase turns" }, root);
     svg("line", { x1: fx(F0), y1: fy(F0, 1), x2: fx(F1), y2: fy(F1, 1), class: "s-wave-2" }, root);
-    svg("text", { x: fx(F1) - 4, y: fy(F1, 1) + 20, "text-anchor": "end", class: "s-lbl", text: "empty (air)" }, root);
+    svg("text", { x: fx(15), y: Y0 - 9, class: "s-lbl", text: "empty (air)" }, root);
     var line = svg("line", { class: "s-wave" }, root);
     var lab = svg("text", { class: "s-lbl-strong", "text-anchor": "end" }, root);
-    var rows = SAMPLES.map(function (s) {
-      var btn = h("button", { type: "button", text: s.name });
-      var c1 = h("td", {}, [btn, h("small", { text: s.sub })]);
-      var tr = h("tr", {}, [c1, h("td", { class: "num", text: trim(s.eff, 3) }), h("td", { class: "num", text: fmt(s.er, 2) })]);
-      tr.addEventListener("click", function () { select(s.id); });
-      body.appendChild(tr);
-      return { tr: tr, btn: btn };
+    var btns = SAMPLES.map(function (s) {
+      var b = h("button", { type: "button", class: "opt", "aria-pressed": "false",
+        "aria-label": s.name + ", " + s.sub + ": measured value " + fmt(s.er, 2) }, [
+        h("span", { class: "opt-name", text: s.name }),
+        h("span", { class: "opt-sub", text: s.sub }),
+        h("span", { class: "opt-val", text: fmt(s.er, 2) })
+      ]);
+      b.addEventListener("click", function () { select(s.id); tried("fabric", s.id !== "lz"); });
+      list.appendChild(b);
+      return b;
     });
     function select(id) {
       SAMPLES.forEach(function (s, i) {
         var on = s.id === id;
-        rows[i].tr.classList.toggle("is-on", on);
-        rows[i].btn.setAttribute("aria-pressed", on ? "true" : "false");
+        btns[i].setAttribute("aria-pressed", on ? "true" : "false");
         if (!on) return;
         var k = Math.sqrt(s.eff);
         line.setAttribute("x1", fx(F0)); line.setAttribute("y1", fy(F0, k));
         line.setAttribute("x2", fx(F1)); line.setAttribute("y2", fy(F1, k));
-        lab.setAttribute("x", fx(F1) - 10); lab.setAttribute("y", fy(F1, k) - 2);
+        lab.setAttribute("x", fx(F1) - 10); lab.setAttribute("y", fy(F1, k) - 4);
         lab.textContent = "with " + s.phrase;
-        $("#fabric-text").textContent = "With " + s.phrase + " in the gap, the wave’s phase turns " + fmt(k, 3) +
-          " times faster than in air. Squaring that gives the effective value, " + trim(s.eff, 3) +
-          ". The calibration curve converts it to " + fmt(s.er, 2) + " for the material itself. " + s.extra;
+        $("#fabric-text").textContent = "With " + s.phrase + " in the gap, the phase turns " + fmt(k, 3) +
+          " times faster than in air. Squared, that is the effective value " + trim(s.eff, 3) +
+          ", which converts to " + fmt(s.er, 2) + " for the material. " + s.extra;
       });
     }
-    select("s1");
+    select("lz");
   }
 
-  /* ------------------------------------------------------------------ CH 6b: leaky-wave antenna (illustrative tilt) */
+  /* ------------------------------------------------------------------ chapter 6b: leaky-wave antenna (illustrative tilt) */
   function initAntenna() {
     var root = $("#ant-svg"), input = $("#ant-f");
-    var OX = 260, OY = 262;
-    svg("line", { x1: OX, y1: OY, x2: OX, y2: 34, class: "s-ghost" }, root);
-    svg("text", { x: OX, y: 24, "text-anchor": "middle", class: "s-lbl s-lbl-lg", text: "straight up" }, root);
-    var beam = svg("path", { d: "M" + OX + " " + OY + "C" + (OX - 46) + " " + (OY - 90) + " " + (OX - 30) + " " + (OY - 214) + " " + OX + " " + (OY - 214) +
-      "C" + (OX + 30) + " " + (OY - 214) + " " + (OX + 46) + " " + (OY - 90) + " " + OX + " " + OY + "Z", class: "s-beam" }, root);
-    var arc = svg("path", { class: "s-dim" }, root);
-    svg("rect", { x: 70, y: OY, width: 380, height: 16, rx: 3, class: "s-metal-dark" }, root);
-    for (var i = 0; i < 12; i++) svg("rect", { x: 92 + i * 30, y: OY - 1, width: 12, height: 5, fill: "var(--surface)" }, root);
-    svg("rect", { x: 70, y: OY + 16, width: 380, height: 22, rx: 3, class: "s-metal", opacity: 0.55 }, root);
-    svg("text", { x: 260, y: OY + 60, "text-anchor": "middle", class: "s-lbl s-lbl-lg", text: "slotted lid above the waveguide (side view)" }, root);
+    var OX = 260, OY = 262, beam, arc;
+    function build(narrow) {
+      root.textContent = "";
+      root.setAttribute("viewBox", narrow ? "60 0 400 330" : "0 0 520 330");
+      var lg = narrow ? " s-lbl-xl" : "";
+      svg("line", { x1: OX, y1: OY, x2: OX, y2: 34, class: "s-ghost" }, root);
+      svg("text", { x: OX, y: 24, "text-anchor": "middle", class: "s-lbl s-lbl-lg" + lg, text: "straight up" }, root);
+      beam = svg("path", { d: "M" + OX + " " + OY + "C" + (OX - 46) + " " + (OY - 90) + " " + (OX - 30) + " " + (OY - 214) + " " + OX + " " + (OY - 214) +
+        "C" + (OX + 30) + " " + (OY - 214) + " " + (OX + 46) + " " + (OY - 90) + " " + OX + " " + OY + "Z", class: "s-beam" }, root);
+      arc = svg("path", { class: "s-dim" }, root);
+      svg("rect", { x: 70, y: OY, width: 380, height: 16, rx: 3, class: "s-metal-dark" }, root);
+      for (var i = 0; i < 12; i++) svg("rect", { x: 92 + i * 30, y: OY - 1, width: 12, height: 5, fill: "var(--card)" }, root);
+      svg("rect", { x: 70, y: OY + 16, width: 380, height: 22, rx: 3, class: "s-metal", opacity: 0.5 }, root);
+      svg("text", { x: 260, y: OY + 60, "text-anchor": "middle", class: "s-lbl s-lbl-lg" + lg, text: narrow ? "slotted lid (side view)" : "slotted lid above the waveguide (side view)" }, root);
+      update();
+    }
     function update() {
       var f = parseFloat(input.value);
       var theta = (13.8 - f) / 0.6 * 14;      // illustrative only
@@ -1085,59 +1196,63 @@
       } else arc.setAttribute("d", "");
       $("#ant-out").textContent = fmt(f, 2).replace(/0$/, "") + " GHz";
       var d = 13.8 - f, msg;
-      if (d < 0.025) msg = "13.8 GHz: every slot is exactly in step, so the beam points straight up. The thesis notes this is also the hardest point to match.";
-      else msg = trim(f, 2) + " GHz: the slots are now slightly out of step with each other, so the beam " +
-        (d <= 0.2 ? "leans a little" : d <= 0.4 ? "leans further" : "leans the furthest of the patterns shown") + " away from straight up. Lower the frequency and it leans more.";
+      if (d < 0.025) msg = "13.8 GHz: every slot is in step, so the beam points straight up. The thesis notes this is also the hardest point to match.";
+      else msg = trim(f, 2) + " GHz: the slots are slightly out of step, so the beam " +
+        (d <= 0.2 ? "leans a little" : d <= 0.4 ? "leans further" : "leans the furthest of the patterns shown") + " away from straight up.";
       $("#ant-text").textContent = msg;
+      return f;
     }
-    input.addEventListener("input", update);
-    update();
+    input.addEventListener("input", function () { var f = update(); tried("ant", f <= 13.6 + 1e-9); });
+    onNarrow(build, root, 480);
   }
 
-  /* ------------------------------------------------------------------ ALL RESULTS */
+  /* ------------------------------------------------------------------ all results */
   var RESULTS = [
-    { label: "Chapter 2 pin fence", sub: "what the pins allow", a: 10, b: 23, kind: "sim", note: "Stop band of the pins alone.", page: "p. 32" },
-    { label: "Old connector, open end", sub: "at −10 dB", a: 12.5, b: 17, kind: "sim", note: "Earlier design, shown for comparison.", page: "p. 17" },
-    { label: "Old connector, shorted end", sub: "at −10 dB", a: 11.5, b: 19, kind: "sim", note: "Earlier design, improved.", page: "p. 18" },
-    { label: "New five-step connector", sub: "design band", a: 10, b: 25, kind: "meas", note: "Design target 10 to 25 GHz. Back-to-back measurement, plotted from 10 to 23 GHz, stays below −18 dB.", page: "pp. 23, 33–36" },
-    { label: "Waveguide with new connectors", a: 12.5, b: 23, kind: "meas", note: "Lower edge set by the finite rows of pins.", page: "pp. 33–35" },
-    { label: "Band-gap test: lab window", sub: "Ch. 3", a: 12.4, b: 18, kind: "meas", note: "Range the adapters allowed. The dispersion curve was extracted only here.", page: "p. 67" },
-    { label: "Band-gap test: the pins’ band", sub: "Ch. 3", a: 17, b: 39, kind: "sim", note: "Guiding band of a waveguide built from the test pins. Mostly above the lab window.", page: "p. 70" },
-    { label: "Square-pin line", sub: "with ridge", a: 10.7, b: 19.5, kind: "sim", note: "From the dispersion diagram. The line was also built.", page: "p. 87" },
-    { label: "Grounded printed-cone line", sub: "with ridge", a: 9.3, b: 18.7, kind: "sim", note: "From the dispersion diagram. The line was also built.", page: "pp. 86–87" },
-    { label: "Power divider", a: 10.3, b: 20.3, kind: "sim", note: "Reflection below −17 dB over 95% of the pins’ band.", page: "pp. 93–94" },
-    { label: "3-dB hybrid coupler", a: 14, b: 16.5, kind: "meas", note: "16.6% bandwidth. Built and measured. Agrees with simulation.", page: "pp. 102–108" },
-    { label: "Circulator, 15 GHz design", a: 12, b: 18, kind: "sim", note: "Almost 40% bandwidth around 15 GHz at −15 dB. Not built.", page: "pp. 122–126" },
-    { label: "Circulator, 30 GHz design", a: 24, b: 36, kind: "sim", note: "Almost 40% bandwidth around 30 GHz at −15 dB. Not built.", page: "pp. 122–126" },
-    { label: "Fabric measurement", sub: "plotted range", a: 13, b: 18, kind: "meas", note: "Frequency range of the plotted fabric measurements. The empty waveguide’s own band is 11 to 23 GHz.", page: "pp. 142, 151–154" },
-    { label: "Leaky-wave antenna", sub: "beam patterns shown", a: 13.2, b: 13.8, kind: "sim", note: "Beam scans with frequency. Straight up at 13.8 GHz.", page: "pp. 159–162" }
+    { label: "Chapter 2 pins", sub: "what the pins allow", a: 10, b: 23, kind: "sim", note: "Stop band of the pins alone.", page: "Ch. 2, p. 32" },
+    { label: "Old probe, open end", sub: "at −10 dB", a: 12.5, b: 17, kind: "sim", note: "Earlier design, shown for comparison.", page: "Ch. 2, p. 17" },
+    { label: "Old probe, shorted end", sub: "at −10 dB", a: 11.5, b: 19, kind: "sim", note: "Earlier design, improved.", page: "Ch. 2, p. 18" },
+    { label: "New connector", sub: "two back to back", a: 10, b: 23, kind: "meas", note: "Designed for 10 to 25 GHz. The back-to-back measurement, plotted from 10 to 23 GHz, stays below −18 dB.", page: "Ch. 2, pp. 23, 33–35" },
+    { label: "Waveguide with new connectors", sub: "Ch. 2", a: 12.5, b: 23, kind: "meas", note: "Measured and simulated agree closely. The lower edge is set by the finite rows of pins.", page: "Ch. 2, pp. 20–21, 33–35" },
+    { label: "Band-gap test: lab window", sub: "Ch. 3", a: 12.4, b: 18, kind: "meas", note: "The range the lab’s adapters allowed. The dispersion curve was extracted only here.", page: "Ch. 3, p. 67" },
+    { label: "Band-gap test: the pins’ band", sub: "Ch. 3", a: 17, b: 39, kind: "sim", note: "Guiding band of a waveguide built from the test pins. Mostly above the lab window.", page: "Ch. 3, p. 70" },
+    { label: "Square-pin line", sub: "with ridge", a: 10.7, b: 19.5, kind: "sim", note: "From the dispersion diagram. The line was also built.", page: "Ch. 3, p. 87" },
+    { label: "Grounded printed-cone line", sub: "with ridge", a: 9.3, b: 18.7, kind: "sim", note: "From the dispersion diagram. The line was also built.", page: "Ch. 3, pp. 86–87" },
+    { label: "Power divider", sub: "Ch. 4", a: 10.3, b: 20.3, kind: "sim", note: "Reflection below −17 dB over 95% of the pins’ band.", page: "Ch. 4, pp. 93–94" },
+    { label: "3-dB hybrid coupler", sub: "Ch. 4", a: 14, b: 16.5, kind: "meas", note: "16.6% bandwidth. Built and measured; agrees with simulation.", page: "Ch. 4, pp. 102–108" },
+    { label: "Circulator, 15 GHz", sub: "Ch. 5", a: 12, b: 18, kind: "sim", note: "Almost 40% bandwidth around 15 GHz at −15 dB. The bar spans the plotted range. Not built.", page: "Ch. 5, pp. 122–126" },
+    { label: "Circulator, 30 GHz", sub: "Ch. 5", a: 24, b: 36, kind: "sim", note: "Almost 40% bandwidth around 30 GHz at −15 dB. The bar spans the plotted range. Not built.", page: "Ch. 5, pp. 122–126" },
+    { label: "Fabric measurement", sub: "plotted range", a: 13, b: 18, kind: "meas", note: "Range of the plotted fabric measurements. The empty waveguide’s own band is 11 to 23 GHz.", page: "Ch. 6, pp. 142, 151–154" },
+    { label: "Leaky-wave antenna", sub: "beam patterns shown", a: 13.2, b: 13.8, kind: "sim", note: "The beam scans with frequency, straight up at 13.8 GHz.", page: "Ch. 6, pp. 159–162" }
   ];
   function initResults() {
-    bandChart($("#results-chart"), { min: 8, max: 40, ticks: [10, 15, 20, 25, 30, 35, 40], refs: [[12.4, 18]], rows: RESULTS, tight: true });
+    var detail = $("#results-detail");
+    bandChart($("#results-chart"), {
+      min: 8, max: 40, ticks: [10, 15, 20, 25, 30, 35, 40], refs: [[12.4, 18]], rows: RESULTS, tight: true,
+      onSelect: function (row) { detail.innerHTML = detailHtml(row); }
+    });
     var tb = $("#results-table tbody");
     RESULTS.forEach(function (r) {
-      var badge = h("span", { class: "badge badge-" + r.kind, text: r.kind === "meas" ? "Measured" : "Simulated" });
       tb.appendChild(h("tr", {}, [
         h("th", { scope: "row", text: r.label + (r.sub ? " (" + r.sub + ")" : "") }),
         h("td", { class: "num", text: trim(r.a, 2) + "–" + trim(r.b, 2) }),
-        h("td", {}, [badge]),
+        h("td", {}, [h("span", { class: "ev ev-" + r.kind, text: KIND_TEXT[r.kind] })]),
         h("td", { text: r.note }),
         h("td", { class: "num", text: r.page })
       ]));
     });
   }
 
-  /* ------------------------------------------------------------------ QUIZ */
+  /* ------------------------------------------------------------------ quiz */
   var QUIZ = [
     { q: "Why does the wave stay on the ridge instead of spreading out between the two metal plates?",
-      opts: ["The pins form a solid wall with no openings", "Between the lid and the pin-tops, the gap is too thin for any wave in the stop band to fit", "The ridge is magnetised and attracts the wave", "Waves always follow the widest piece of metal"],
-      right: 1, why: "The lid flips a reflected wave and the pin-tops do not. Between two such surfaces a wave needs at least a quarter wavelength of room, and the gap is smaller than that." },
+      opts: ["The pins form a solid wall with no openings", "Between the lid and the pin tops, the gap is too thin for any wave in the stop band to fit", "The ridge is magnetised and attracts the wave", "Waves always follow the widest piece of metal"],
+      right: 1, why: "The lid flips a reflected wave and the pin tops don’t. Between two such surfaces a wave needs at least a quarter wavelength of room, and the gap is thinner than that." },
     { q: "What is a band gap (stop band)?",
       opts: ["The physical air gap between the ridge and the lid", "The range of frequencies a connector reflects", "A range of frequencies that cannot travel through the field of pins", "The distance between two neighbouring pins"],
       right: 2, why: "It is a range of frequencies, not a distance. Inside it the pins act as a fence, so it is also the working band of the waveguide." },
-    { q: "For a 5 mm pin under a 1 mm gap, the quick formulas predict a bandwidth ratio of 1.67 to 1. What does the thesis\u2019s full simulation of that pin give?",
+    { q: "For a 5 mm pin under a 1 mm gap, the quick formulas predict a bandwidth ratio of 1.67 to 1. What does the thesis’s full simulation of that pin give?",
       opts: ["Exactly the same ratio", "A much wider ratio, 2.39 to 1", "A narrower ratio than the formula", "No stop band at all"],
-      right: 1, why: "The simulated ratio is 2.39 to 1, far wider than the formula\u2019s 1.67. The formulas show which way to move, but they are not accurate enough to design with." },
+      right: 1, why: "The simulated ratio is 2.39 to 1, far wider than the formula’s 1.67. The formulas show which way to move, but they aren’t accurate enough to design with." },
     { q: "A connector has a reflection of −20 dB. How much of the power bounces back?",
       opts: ["20%", "10%", "2%", "1%"],
       right: 3, why: "Every 10 dB is a factor of ten: −10 dB is a tenth, −20 dB is a hundredth, which is 1%." },
@@ -1171,7 +1286,7 @@
             answered++; if (ok) correct++;
             score.textContent = "Answered " + answered + " of " + QUIZ.length + " · " + correct + " correct" + (answered === QUIZ.length ? "." : "");
             if (answered === QUIZ.length) {
-              var again = h("button", { type: "button", class: "chip", text: "Try again", style: "margin-left:0.8rem" });
+              var again = h("button", { type: "button", class: "btn", text: "Try again", style: "margin-left:0.8rem" });
               again.addEventListener("click", function () { render(); list.scrollIntoView({ block: "start" }); });
               score.appendChild(again);
             }
@@ -1187,9 +1302,9 @@
 
   /* ------------------------------------------------------------------ start */
   function start() {
+    safe("predict", initPredict);
+    safe("notes", initNotes);
     safe("tips", initTips);
-    safe("theme", initTheme);
-    safe("hero", initHero);
     safe("ruler", initRuler);
     safe("problem", initProblem);
     safe("fence", initFence);
@@ -1203,6 +1318,8 @@
     safe("antenna", initAntenna);
     safe("results", initResults);
     safe("quiz", initQuiz);
+    safe("fit", initFit);
+    safe("hero", initHero);
     safe("scroll", initScroll);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
